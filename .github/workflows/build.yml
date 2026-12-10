@@ -7,6 +7,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Find project
+        run: |
+          if [ ! -f settings.gradle.kts ]; then
+            FOUND=$(find . -name settings.gradle.kts | head -n 1)
+            if [ -z "$FOUND" ]; then
+              for z in *.zip; do if [ -f "$z" ]; then unzip -qo "$z"; fi; done
+              FOUND=$(find . -name settings.gradle.kts | head -n 1)
+            fi
+            if [ -z "$FOUND" ]; then
+              echo "::error::Проект не найден. Загрузите в репозиторий amichess.zip или его содержимое"
+              ls -R
+              exit 1
+            fi
+            DIR=$(dirname "$FOUND")
+            if [ "$DIR" != "." ]; then cp -a "$DIR"/. .; fi
+          fi
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
