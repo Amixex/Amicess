@@ -20,11 +20,9 @@ class BoardView(context: Context, private val tap: (Int) -> Unit) : View(context
     private val matrix2 = Matrix()
     private fun load(path: String) = context.assets.open("art/$path").use { BitmapFactory.decodeStream(it) }
     private val texture = load("board.jpg")
-    private fun set(folder: String) = "KQRBNPkqrbnp".associateWith { c ->
-        load("$folder/" + (if (c.isUpperCase()) "w" else "b") + c.uppercaseChar() + ".png")
+    private val images = "KQRBNPkqrbnp".associateWith { c ->
+        load("3d/" + (if (c.isUpperCase()) "w" else "b") + c.uppercaseChar() + ".png").apply { setHasMipMap(true) }
     }
-    private val flat = set("2d")
-    private val solid = set("3d")
 
     private fun updateMatrix() {
         val w = width.toFloat()
@@ -46,12 +44,13 @@ class BoardView(context: Context, private val tap: (Int) -> Unit) : View(context
         val pt = floatArrayOf(col + .5f, row + .5f, col.toFloat(), row + .5f, col + 1f, row + .5f)
         matrix2.mapPoints(pt)
         val u = pt[4] - pt[2]
-        val set = if (is3d) solid else flat
-        val image = set.getValue(piece)
-        val scale = u * (if (is3d) 1.85f else .96f) / set.getValue('K').height
-        val bottom = pt[1] + u * (if (is3d) .27f else .48f)
-        val half = image.width * scale / 2
-        return RectF(pt[0] - half, bottom - image.height * scale, pt[0] + half, bottom)
+        val image = images.getValue(piece)
+        val part = image.height.toFloat() / images.getValue('K').height
+        // в 2D фигура крупная и по центру клетки, в 3D стоит основанием на клетке
+        val h = u * if (is3d) 1.85f * part else .55f + .39f * part
+        val half = minOf(h * image.width / image.height * if (is3d) 1f else 1.2f, u * .98f) / 2
+        val bottom = if (is3d) pt[1] + u * .27f else pt[1] + h / 2
+        return RectF(pt[0] - half, bottom - h, pt[0] + half, bottom)
     }
 
     override fun onDraw(c: Canvas) {
@@ -67,6 +66,7 @@ class BoardView(context: Context, private val tap: (Int) -> Unit) : View(context
             val i = s.square(col, row)
             val x = col.toFloat()
             val y = row.toFloat()
+            if ((col + row) % 2 == 1) { paint.color = 0xB08A6F55.toInt(); c.drawRect(x, y, x + 1, y + 1, paint) }
             val mark = when (i) { s.selected -> 0xA0F2C94C; s.check -> 0xC0D9453B; in s.last -> 0x70C9A33A; else -> 0L }
             if (mark != 0L) { paint.color = mark.toInt(); c.drawRect(x, y, x + 1, y + 1, paint) }
             if (i in s.targets) {
@@ -87,7 +87,7 @@ class BoardView(context: Context, private val tap: (Int) -> Unit) : View(context
         for (row in 0..7) for (col in 0..7) {
             val piece = s.board[s.square(col, row)]
             if (piece == ' ') continue
-            c.drawBitmap((if (is3d) solid else flat).getValue(piece), null, pieceRect(piece, col, row), paint)
+            c.drawBitmap(images.getValue(piece), null, pieceRect(piece, col, row), paint)
         }
     }
 

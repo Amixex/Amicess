@@ -52,5 +52,14 @@ class Engine(path: String) {
         return readUntil("bestmove").last().split(' ')[1]
     }
 
+    /** Ниже 1320 Stockfish не умеет: часть ходов делаем случайными */
+    fun move(moves: List<String>, elo: Int?, legal: List<String>): String {
+        if (elo != null && elo < 1320 && Math.random() < (1320 - elo) / 1300.0) {
+            Thread.sleep(500)
+            return legal.random()
+        }
+        return bestMove(moves, elo?.coerceAtLeast(1320), if (elo != null && elo < 1320) 100L else 2000L)
+    }
+
     fun close() = process.destroy()
 }
