@@ -5,104 +5,63 @@ import android.graphics.*
 import android.view.MotionEvent
 import android.view.View
 
-class BoardView(context: Context, private val onMove: (List<String>) -> Unit) : View(context) {
-    var position: Position? = null
-        set(v) { field = v; selected = -1; invalidate() }
-    var flipped = false
-    var lastMove: String? = null
-    var enabledInput = false
-    var is3d = false
-        set(v) { field = v; requestLayout(); invalidate() }
-    private var selected = -1
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
-    private val matrix3 = Matrix() // клетки доски (0..8) -> экран
+/** Что рисовать. Клетки: 0 = a1 */
+class Scene(val board: CharArray, val flipped: Boolean, val selected: Int, val targets: Set<Int>, val last: Set<Int>, val check: Int) {
+    fun square(col: Int, row: Int) = if (flipped) row * 8 + 7 - col else (7 - row) * 8 + col
+}
 
-    private fun name(i: Int) = "${'a' + i % 8}${i / 8 + 1}"
-    private fun index(col: Int, row: Int) = if (flipped) row * 8 + 7 - col else (7 - row) * 8 + col
-
-    override fun onMeasure(w: Int, h: Int) {
-        val width = MeasureSpec.getSize(w)
-        setMeasuredDimension(width, if (is3d) (width * 1.15f).toInt() else width)
+class BoardView(context: Context, private val tap: (Int) -> Unit) : View(context) {
+    var scene: Scene? = null
+        set(v) { field = v; invalidate() }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val pieces = "KQRBNPkqrbnp".associateWith { c ->
+        val name = (if (c.isUpperCase()) "w" else "b") + c.uppercaseChar()
+        context.assets.open("pieces/$name.png").use { BitmapFactory.decodeStream(it) }
     }
-
-    private fun updateMatrix() {
-        val w = width.toFloat()
-        val h = height.toFloat()
-        val src = floatArrayOf(0f, 0f, 8f, 0f, 8f, 8f, 0f, 8f)
-        val dst = if (is3d) floatArrayOf(w * .12f, h * .2f, w * .88f, h * .2f, w, h * .92f, 0f, h * .92f)
-        else floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h)
-        matrix3.setPolyToPoly(src, 0, dst, 0, 4)
-    }
+    private val side get() = minOf(width, height).toFloat()
+    private val margin get() = side * .035f
+    private val cell get() = (side - 2 * margin) / 8
+    private val left get() = (width - side) / 2 + margin
+    private val top get() = (height - side) / 2 + margin
 
     override fun onDraw(c: Canvas) {
-        val p = position ?: return
-        updateMatrix()
-        if (is3d) { // толщина доски
-            paint.color = Color.parseColor("#5C3A21")
-            c.drawRect(0f, height * .92f, width.toFloat(), height * .97f, paint)
+        val s = scene ?: return
+        val q = cell
+        paint.color = 0xFF4A2C17.toInt()
+        c.drawRoundRect(left - margin, top - margin, left + 8 * q + margin, top + 8 * q + margin, margin, margin, paint)
+        paint.textSize = margin * .75f
+        paint.textAlign = Paint.Align.CENTER
+        for (n in 0..7) {
+            paint.color = 0xFFE8D3AE.toInt()
+            val file = 'a' + s.square(n, 7) % 8
+            c.drawText("$file", left + (n + .5f) * q, top + 8 * q + margin * .75f, paint)
+            c.drawText("${s.square(0, n) / 8 + 1}", left - margin / 2, top + (n + .5f) * q + margin * .25f, paint)
         }
-        c.save()
-        c.concat(matrix3)
         for (row in 0..7) for (col in 0..7) {
-            val i = index(col, row)
-            val sq = name(i)
-            val x = col.toFloat()
-            val y = row.toFloat()
-            paint.style = Paint.Style.FILL
-            paint.color = Color.parseColor(when {
-                i == selected -> "#F6E05E"
-                p.check && p.board[i] == (if (p.fen.contains(" w ")) 'K' else 'k') -> "#E5534B"
-                lastMove?.let { it.startsWith(sq) || it.substring(2, 4) == sq } == true -> "#CDD26A"
-                (col + row) % 2 == 1 -> "#B58863"
-                else -> "#F0D9B5"
-            })
-            c.drawRect(x, y, x + 1, y + 1, paint)
-            if (selected >= 0 && p.legal.any { it.startsWith(name(selected) + sq) }) {
-                paint.color = 0x99207020.toInt()
-                val empty = p.board[i] == ' '
-                if (!empty) { paint.style = Paint.Style.STROKE; paint.strokeWidth = .1f }
-                c.drawCircle(x + .5f, y + .5f, if (empty) .17f else .44f, paint)
+            val i = s.square(col, row)
+            val x = left + col * q
+            val y = top + row * q
+            val light = (col + row) % 2 == 0
+            paint.color = (if (light) 0xFFF0D9B5 else 0xFFB58863).toInt()
+            c.drawRect(x, y, x + q, y + q, paint)
+            val mark = when (i) { s.selected -> 0xB0F6D743; s.check -> 0xC0E5453B; in s.last -> 0x80C9D24A; else -> 0L }
+            if (mark != 0L) { paint.color = mark.toInt(); c.drawRect(x, y, x + q, y + q, paint) }
+            pieces[s.board[i]]?.let { c.drawBitmap(it, null, RectF(x, y, x + q, y + q), paint) }
+            if (i in s.targets) {
+                paint.color = 0x80205020.toInt()
+                if (s.board[i] != ' ') { paint.style = Paint.Style.STROKE; paint.strokeWidth = q * .08f }
+                c.drawCircle(x + q / 2, y + q / 2, q * if (s.board[i] == ' ') .16f else .45f, paint)
+                paint.style = Paint.Style.FILL
             }
         }
-        c.restore()
-        // Сначала дальние ряды, чтобы ближние фигуры их перекрывали
-        for (row in 0..7) for (col in 0..7) {
-            val piece = p.board[index(col, row)]
-            if (piece == ' ') continue
-            val pt = floatArrayOf(col + .5f, row + .5f, col.toFloat(), row + .5f, col + 1f, row + .5f)
-            matrix3.mapPoints(pt)
-            val u = pt[4] - pt[2]
-            if (is3d) Pieces3D.draw(c, piece, pt[0], pt[1], u) else glyph(c, piece, pt[0], pt[1], u)
-        }
-    }
-
-    private fun glyph(c: Canvas, piece: Char, x: Float, y: Float, s: Float) {
-        val text = "♚♛♜♝♞♟"["kqrbnp".indexOf(piece.lowercaseChar())] + "\uFE0E"
-        val white = piece.isUpperCase()
-        paint.textSize = s * .8f
-        paint.style = Paint.Style.FILL
-        paint.color = if (white) Color.WHITE else Color.BLACK
-        c.drawText(text, x, y + s * .28f, paint)
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = s * .02f
-        paint.color = if (white) Color.BLACK else Color.WHITE
-        c.drawText(text, x, y + s * .28f, paint)
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        val p = position
-        if (e.action != MotionEvent.ACTION_DOWN || !enabledInput || p == null) return true
-        updateMatrix()
-        val inverse = Matrix()
-        matrix3.invert(inverse)
-        val pt = floatArrayOf(e.x, e.y)
-        inverse.mapPoints(pt)
-        if (pt[0] < 0 || pt[0] >= 8 || pt[1] < 0 || pt[1] >= 8) return true
-        val i = index(pt[0].toInt(), pt[1].toInt())
-        val moves = if (selected < 0) emptyList() else p.legal.filter { it.startsWith(name(selected) + name(i)) }
-        if (moves.isNotEmpty()) onMove(moves)
-        else selected = if (p.legal.any { it.startsWith(name(i)) }) i else -1
-        invalidate()
+        val s = scene ?: return true
+        val x = e.x - left
+        val y = e.y - top
+        if (e.action == MotionEvent.ACTION_DOWN && x >= 0 && y >= 0 && x < 8 * cell && y < 8 * cell)
+            tap(s.square((x / cell).toInt(), (y / cell).toInt()))
         return true
     }
 }

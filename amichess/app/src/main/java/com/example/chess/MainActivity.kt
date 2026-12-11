@@ -19,87 +19,59 @@ class MainActivity : Activity() {
     private var busy = true
     private var game = 0
 
-    private val times = LongArray(2) // 0 белые, 1 чёрные
-    private var running = -1
-    private var lastTick = 0L
-    private var waitingPress = false
-    private var finished = false
-    private var minutes = 5
-    private lateinit var topClock: Button
-    private lateinit var bottomClock: Button
-    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val ticker = object : Runnable {
-        override fun run() { tick(); handler.postDelayed(this, 100) }
-    }
-    private val me get() = if (playerWhite) 0 else 1
+    private lateinit var board3d: Board3DView
+    private var position: Position? = null
+    private var selected = -1
+    private var is3d = false
+    private var canMove = false
 
-    private fun tick() {
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (running >= 0) {
-            times[running] = maxOf(0L, times[running] - (now - lastTick))
-            if (times[running] == 0L) {
-                status.text = if (running == me) "Время вышло. Вы проиграли" else "У движка вышло время. Победа!"
-                game++
-                running = -1; finished = true; busy = false; waitingPress = false
-                board.enabledInput = false
-            }
+    private fun name(i: Int) = "${'a' + i % 8}${i / 8 + 1}"
+
+    private fun render() {
+        val p = position ?: return
+        val targets = if (selected < 0) emptySet() else p.legal.filter { it.startsWith(name(selected)) }
+            .map { (it[2] - 'a') + (it[3] - '1') * 8 }.toSet()
+        val last = moves.lastOrNull()?.let { setOf((it[0] - 'a') + (it[1] - '1') * 8, (it[2] - 'a') + (it[3] - '1') * 8) }
+        val king = if (p.fen.contains(" w ")) 'K' else 'k'
+        val scene = Scene(p.board, !playerWhite, selected, targets, last ?: emptySet(), if (p.check) p.board.indexOf(king) else -1)
+        board.scene = scene
+        board3d.scene = scene
+    }
+
+    private fun tap(i: Int) {
+        val p = position ?: return
+        if (!canMove) return
+        val options = if (selected < 0) emptyList() else p.legal.filter { it.startsWith(name(selected) + name(i)) }
+        if (options.size == 1) play(options[0])
+        else if (options.isNotEmpty()) AlertDialog.Builder(this).setTitle("Превращение")
+            .setItems(arrayOf("Ферзь", "Ладья", "Слон", "Конь")) { _, n ->
+                play(options.first { it.last() == "qrbn"[n] })
+            }.show()
+        else {
+            selected = if (p.legal.any { it.startsWith(name(i)) }) i else -1
+            render()
         }
-        lastTick = now
-        showClocks()
     }
 
-    private fun showClocks() {
-        fun show(button: Button, side: Int, title: String) {
-            val sec = (times[side] + 999) / 1000
-            button.text = "$title\n%d:%02d".format(sec / 60, sec % 60)
-            button.alpha = if (running == side || (side == me && waitingPress)) 1f else .5f
-        }
-        show(topClock, 1 - me, "Движок")
-        show(bottomClock, me, if (waitingPress) "НАЖМИ" else "Вы")
+    override fun onWindowFocusChanged(focus: Boolean) {
+        super.onWindowFocusChanged(focus)
+        @Suppress("DEPRECATION")
+        if (focus) window.decorView.systemUiVisibility = 0x1706 // полный экран
     }
 
-    private fun startClock(side: Int) { tick(); running = side }
-
-    private fun pressClock() {
-        if (!waitingPress) return
-        tick()
-        if (finished) return
-        bottomClock.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-        android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 60).let { tone ->
-            tone.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 60)
-            handler.postDelayed({ tone.release() }, 200)
-        }
-        waitingPress = false
-        update()
-    }
-
-    override fun onResume() {
-        super.onResume()
-        lastTick = android.os.SystemClock.elapsedRealtime()
-        if (::topClock.isInitialized) handler.post(ticker)
-    }
-
-    override fun onPause() { tick(); handler.removeCallbacks(ticker); super.onPause() }
+    override fun onResume() { super.onResume(); if (::board3d.isInitialized) board3d.onResume() }
+    override fun onPause() { if (::board3d.isInitialized) board3d.onPause(); super.onPause() }
 
     private fun elo(): Int? = if (level.progress == 19) null else 1320 + level.progress * 100
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            fitsSystemWindows = true
-        }
-        fun text() = TextView(this).apply { textSize = 18f; gravity = Gravity.CENTER; setPadding(16, 24, 16, 24) }
-        status = text()
+        fun text() = TextView(this).apply { textSize = 17f; gravity = Gravity.CENTER; setPadding(8, 20, 8, 20) }
+        status = text().apply { textSize = 22f }
         val label = text()
-        board = BoardView(this) { options ->
-            if (options.size == 1) play(options[0])
-            else AlertDialog.Builder(this).setTitle("Превращение")
-                .setItems(arrayOf("Ферзь", "Ладья", "Слон", "Конь")) { _, n ->
-                    play(options.first { it.last() == "qrbn"[n] })
-                }.show()
-        }
+        board = BoardView(this) { tap(it) }
+        board3d = Board3DView(this) { i -> runOnUiThread { tap(i) } }
+        board3d.visibility = android.view.View.GONE
         level = SeekBar(this).apply {
             max = 19
             progress = getPreferences(MODE_PRIVATE).getInt("level", 0)
@@ -114,39 +86,29 @@ class MainActivity : Activity() {
             override fun onStartTrackingTouch(s: SeekBar) {}
             override fun onStopTrackingTouch(s: SeekBar) {}
         })
-        val buttons = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        fun button(title: String, action: () -> Unit) =
-            buttons.addView(Button(this).apply { text = title; setOnClickListener { action() } })
-        button("Белыми") { newGame(true) }
-        button("Чёрными") { newGame(false) }
-        button("Назад") { undo() }
-        val options = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        fun option(title: String, action: Button.() -> Unit) =
-            options.addView(Button(this).apply { text = title; setOnClickListener { action() } })
-        option("Вид: 2D") { board.is3d = !board.is3d; text = if (board.is3d) "Вид: 3D" else "Вид: 2D" }
-        option("Часы: 5 мин") {
-            minutes = when (minutes) { 3 -> 5; 5 -> 10; 10 -> 30; else -> 3 }
-            text = "Часы: $minutes мин"
-            newGame(playerWhite)
-        }
-        topClock = Button(this)
-        bottomClock = Button(this).apply { setOnClickListener { pressClock() } }
         val d = resources.displayMetrics.density
-        val clocks = LinearLayout(this).apply {
+        val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            addView(topClock, -1, (110 * d).toInt())
-            addView(bottomClock, -1, (110 * d).toInt())
+            setPadding((12 * d).toInt(), (12 * d).toInt(), (12 * d).toInt(), (12 * d).toInt())
         }
-        times.fill(minutes * 60_000L)
-        showClocks()
-        val middle = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(board, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(clocks, (84 * d).toInt(), -2)
+        listOf(status, label, level).forEach { panel.addView(it, -1, -2) }
+        fun button(title: String, action: Button.() -> Unit) =
+            panel.addView(Button(this).apply { text = title; setOnClickListener { action() } }, -1, -2)
+        button("Вид: 2D") {
+            is3d = !is3d
+            text = if (is3d) "Вид: 3D" else "Вид: 2D"
+            board.visibility = if (is3d) android.view.View.GONE else android.view.View.VISIBLE
+            board3d.visibility = if (is3d) android.view.View.VISIBLE else android.view.View.GONE
         }
-        listOf(status, middle, label, level, buttons, options).forEach { root.addView(it, -1, -2) }
-        setContentView(root)
+        button("Играть белыми") { newGame(true) }
+        button("Играть чёрными") { newGame(false) }
+        button("Отменить ход") { undo() }
+        val boards = FrameLayout(this).apply { addView(board, -1, -1); addView(board3d, -1, -1) }
+        setContentView(LinearLayout(this).apply {
+            setBackgroundColor(0xFF1A1714.toInt())
+            addView(boards, LinearLayout.LayoutParams(0, -1, 1f))
+            addView(ScrollView(this@MainActivity).apply { addView(panel) }, (220 * d).toInt(), -1)
+        })
 
         io.execute {
             try {
@@ -161,28 +123,15 @@ class MainActivity : Activity() {
     private fun newGame(white: Boolean) {
         if (!::engine.isInitialized) return
         playerWhite = white
-        board.flipped = !white
         moves.clear(); history.clear()
-        running = -1; waitingPress = false; finished = false
-        times.fill(minutes * 60_000L)
         update()
     }
 
-    private fun play(move: String) {
-        tick()
-        if (finished) return
-        // свои часы игрок переключает сам, движок — сразу после хода
-        waitingPress = (moves.size % 2) == me
-        if (!waitingPress) startClock(me)
-        moves += move
-        update()
-    }
+    private fun play(move: String) { moves += move; update() }
 
     private fun undo() {
-        if (busy || finished || moves.isEmpty()) return
-        waitingPress = false
+        if (busy || moves.isEmpty()) return
         do moves.removeAt(moves.lastIndex) while (moves.isNotEmpty() && (moves.size % 2 == 0) != playerWhite)
-        startClock(me)
         update()
     }
 
@@ -202,11 +151,12 @@ class MainActivity : Activity() {
     private fun update() {
         game++
         busy = true
-        board.enabledInput = false
+        canMove = false
+        selected = -1
         val snapshot = moves.toList()
         background({ engine.inspect(snapshot) }) { p ->
-            board.lastMove = snapshot.lastOrNull()
-            board.position = p
+            position = p
+            render()
             val parts = p.fen.split(' ')
             val key = parts.take(4).joinToString(" ")
             while (history.size > snapshot.size) history.removeAt(history.lastIndex)
@@ -223,16 +173,13 @@ class MainActivity : Activity() {
                 else -> null
             }
             val myTurn = (parts[1] == "w") == playerWhite
-            status.text = over ?: if (waitingPress) "Нажмите на свои часы" else if (!myTurn) "Движок думает…" else if (p.check) "Вам шах!" else "Ваш ход"
-            if (over != null) { running = -1; waitingPress = false; finished = true }
-            if (over != null || myTurn || waitingPress) {
+            status.text = over ?: if (!myTurn) "Движок думает…" else if (p.check) "Вам шах!" else "Ваш ход"
+            if (over != null || myTurn) {
                 busy = false
-                board.enabledInput = over == null && !waitingPress
+                canMove = over == null
             } else {
                 val strength = elo()
-                if (snapshot.isNotEmpty()) startClock(1 - me)
-                val limit = times[1 - me] / 30
-                background({ engine.bestMove(snapshot, strength, limit) }) { play(it) }
+                background({ engine.bestMove(snapshot, strength, 2000L) }) { play(it) }
             }
         }
     }
