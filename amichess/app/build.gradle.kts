@@ -6,8 +6,8 @@ android {
         applicationId = "com.example.chess"
         minSdk = 24
         targetSdk = 34
-        versionCode = 4
-        versionName = "2.0"
+        versionCode = 5
+        versionName = "3.0"
     }
     // Движок запускается как файл, поэтому должен распаковываться при установке
     packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += "**/libstockfish.so" } }

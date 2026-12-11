@@ -13,55 +13,120 @@ class Scene(val board: CharArray, val flipped: Boolean, val selected: Int, val t
 class BoardView(context: Context, private val tap: (Int) -> Unit) : View(context) {
     var scene: Scene? = null
         set(v) { field = v; invalidate() }
+    var is3d = false
+        set(v) { field = v; invalidate() }
+    private val b = .6f // ширина рамки в клетках
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val pieces = "KQRBNPkqrbnp".associateWith { c ->
-        val name = (if (c.isUpperCase()) "w" else "b") + c.uppercaseChar()
-        context.assets.open("pieces/$name.png").use { BitmapFactory.decodeStream(it) }
+    private val matrix2 = Matrix()
+    private fun load(path: String) = context.assets.open("art/$path").use { BitmapFactory.decodeStream(it) }
+    private val texture = load("board.jpg")
+    private fun set(folder: String) = "KQRBNPkqrbnp".associateWith { c ->
+        load("$folder/" + (if (c.isUpperCase()) "w" else "b") + c.uppercaseChar() + ".png")
     }
-    private val side get() = minOf(width, height).toFloat()
-    private val margin get() = side * .035f
-    private val cell get() = (side - 2 * margin) / 8
-    private val left get() = (width - side) / 2 + margin
-    private val top get() = (height - side) / 2 + margin
+    private val flat = set("2d")
+    private val solid = set("3d")
+
+    private fun updateMatrix() {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val e = 8 + b
+        val src = floatArrayOf(-b, -b, e, -b, e, e, -b, e)
+        val dst = if (is3d) {
+            val s = minOf(w, h * 1.5f) / 2
+            floatArrayOf(w / 2 - s * .72f, h * .19f, w / 2 + s * .72f, h * .19f, w / 2 + s, h * .89f, w / 2 - s, h * .89f)
+        } else {
+            val s = minOf(w, h) / 2
+            floatArrayOf(w / 2 - s, h / 2 - s, w / 2 + s, h / 2 - s, w / 2 + s, h / 2 + s, w / 2 - s, h / 2 + s)
+        }
+        matrix2.setPolyToPoly(src, 0, dst, 0, 4)
+    }
+
+    /** Прямоугольник фигуры на экране, низ стоит на клетке */
+    private fun pieceRect(piece: Char, col: Int, row: Int): RectF {
+        val pt = floatArrayOf(col + .5f, row + .5f, col.toFloat(), row + .5f, col + 1f, row + .5f)
+        matrix2.mapPoints(pt)
+        val u = pt[4] - pt[2]
+        val set = if (is3d) solid else flat
+        val image = set.getValue(piece)
+        val scale = u * (if (is3d) 1.85f else .96f) / set.getValue('K').height
+        val bottom = pt[1] + u * (if (is3d) .27f else .48f)
+        val half = image.width * scale / 2
+        return RectF(pt[0] - half, bottom - image.height * scale, pt[0] + half, bottom)
+    }
 
     override fun onDraw(c: Canvas) {
         val s = scene ?: return
-        val q = cell
-        paint.color = 0xFF4A2C17.toInt()
-        c.drawRoundRect(left - margin, top - margin, left + 8 * q + margin, top + 8 * q + margin, margin, margin, paint)
-        paint.textSize = margin * .75f
-        paint.textAlign = Paint.Align.CENTER
-        for (n in 0..7) {
-            paint.color = 0xFFE8D3AE.toInt()
-            val file = 'a' + s.square(n, 7) % 8
-            c.drawText("$file", left + (n + .5f) * q, top + 8 * q + margin * .75f, paint)
-            c.drawText("${s.square(0, n) / 8 + 1}", left - margin / 2, top + (n + .5f) * q + margin * .25f, paint)
-        }
+        updateMatrix()
+        if (is3d) drawSide(c)
+        c.save()
+        c.concat(matrix2)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.WHITE
+        c.drawBitmap(texture, null, RectF(-b, -b, 8 + b, 8 + b), paint)
         for (row in 0..7) for (col in 0..7) {
             val i = s.square(col, row)
-            val x = left + col * q
-            val y = top + row * q
-            val light = (col + row) % 2 == 0
-            paint.color = (if (light) 0xFFF0D9B5 else 0xFFB58863).toInt()
-            c.drawRect(x, y, x + q, y + q, paint)
-            val mark = when (i) { s.selected -> 0xB0F6D743; s.check -> 0xC0E5453B; in s.last -> 0x80C9D24A; else -> 0L }
-            if (mark != 0L) { paint.color = mark.toInt(); c.drawRect(x, y, x + q, y + q, paint) }
-            pieces[s.board[i]]?.let { c.drawBitmap(it, null, RectF(x, y, x + q, y + q), paint) }
+            val x = col.toFloat()
+            val y = row.toFloat()
+            val mark = when (i) { s.selected -> 0xA0F2C94C; s.check -> 0xC0D9453B; in s.last -> 0x70C9A33A; else -> 0L }
+            if (mark != 0L) { paint.color = mark.toInt(); c.drawRect(x, y, x + 1, y + 1, paint) }
             if (i in s.targets) {
-                paint.color = 0x80205020.toInt()
-                if (s.board[i] != ' ') { paint.style = Paint.Style.STROKE; paint.strokeWidth = q * .08f }
-                c.drawCircle(x + q / 2, y + q / 2, q * if (s.board[i] == ' ') .16f else .45f, paint)
+                val empty = s.board[i] == ' '
+                paint.color = 0xC04E9A55.toInt()
+                if (!empty) { paint.style = Paint.Style.STROKE; paint.strokeWidth = .09f }
+                c.drawCircle(x + .5f, y + .5f, if (empty) .17f else .44f, paint)
                 paint.style = Paint.Style.FILL
             }
         }
+        if (is3d) { // тени
+            paint.color = 0x66000000
+            for (row in 0..7) for (col in 0..7)
+                if (s.board[s.square(col, row)] != ' ') c.drawOval(col + .12f, row + .5f, col + .98f, row + .9f, paint)
+        }
+        c.restore()
+        paint.color = Color.WHITE
+        for (row in 0..7) for (col in 0..7) {
+            val piece = s.board[s.square(col, row)]
+            if (piece == ' ') continue
+            c.drawBitmap((if (is3d) solid else flat).getValue(piece), null, pieceRect(piece, col, row), paint)
+        }
+    }
+
+    /** Передний торец доски с золотыми арками */
+    private fun drawSide(c: Canvas) {
+        val p = floatArrayOf(-b, 8 + b, 8 + b, 8 + b)
+        matrix2.mapPoints(p)
+        val y = p[1]
+        val t = height * .085f
+        val step = (p[2] - p[0]) / 6
+        paint.style = Paint.Style.FILL
+        paint.color = 0xFF191514.toInt()
+        c.drawRect(p[0], y, p[2], y + t, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = t * .07f
+        paint.color = 0xFFC9A36A.toInt()
+        c.drawRect(p[0], y + t * .08f, p[2], y + t, paint)
+        for (n in 0..5) c.drawArc(p[0] + n * step, y + t * .3f, p[0] + (n + 1) * step, y + t * 1.6f, 180f, 180f, false, paint)
+        paint.style = Paint.Style.FILL
+        val x = width / 2f
+        val gem = Path().apply { moveTo(x, y - t * .2f); lineTo(x + t * .6f, y + t * .55f); lineTo(x, y + t * 1.25f); lineTo(x - t * .6f, y + t * .55f); close() }
+        c.drawPath(gem, paint)
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        val s = scene ?: return true
-        val x = e.x - left
-        val y = e.y - top
-        if (e.action == MotionEvent.ACTION_DOWN && x >= 0 && y >= 0 && x < 8 * cell && y < 8 * cell)
-            tap(s.square((x / cell).toInt(), (y / cell).toInt()))
+        val s = scene
+        if (e.action != MotionEvent.ACTION_DOWN || s == null) return true
+        updateMatrix()
+        val inverse = Matrix()
+        matrix2.invert(inverse)
+        val pt = floatArrayOf(e.x, e.y)
+        inverse.mapPoints(pt)
+        val ground = if (pt[0] >= 0 && pt[0] < 8 && pt[1] >= 0 && pt[1] < 8) s.square(pt[0].toInt(), pt[1].toInt()) else -1
+        // разрешённая клетка важнее высокой фигуры, стоящей перед ней
+        if (is3d && ground !in s.targets) for (row in 7 downTo 0) for (col in 0..7) {
+            val i = s.square(col, row)
+            if (s.board[i] != ' ' && pieceRect(s.board[i], col, row).contains(e.x, e.y)) { tap(i); return true }
+        }
+        if (ground >= 0) tap(ground)
         return true
     }
 }
