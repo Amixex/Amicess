@@ -35,14 +35,6 @@ jobs:
           BIN=$(find sf -type f -name 'stockfish*' -size +10M | head -n 1)
           test -n "$BIN"
           cp "$BIN" app/src/main/jniLibs/arm64-v8a/libstockfish.so
-      - name: Download piece set
-        run: |
-          sudo apt-get update && sudo apt-get install -y librsvg2-bin
-          mkdir -p app/src/main/assets/pieces
-          for p in wK wQ wR wB wN wP bK bQ bR bB bN bP; do
-            curl -fL https://raw.githubusercontent.com/lichess-org/lila/master/public/piece/cburnett/$p.svg -o piece.svg
-            rsvg-convert -w 256 -h 256 piece.svg -o app/src/main/assets/pieces/$p.png
-          done
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
